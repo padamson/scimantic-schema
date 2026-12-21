@@ -2,51 +2,51 @@
 # scripts/dev.sh
 #
 # Simulate GitHub Pages locally with hot reload across:
-#   - the schema source (`schema/scimantic.yaml`)
+#   - the schema source (`schema/`)
+#   - curated instance data (`data/`)
 #   - the book source (`book/src/`, `book/*.toml`)
-#   - PRODUCER source code (panschema, mdbook-admonish)
+#   - any extra paths named in DEV_WATCH_EXTRA (see below)
 #
-# Editing any of these triggers a full rebuild: refreshes producer debug
-# binaries (incremental `cargo build`), then regenerates the book and
-# versioned schema docs into `site/`. The producer binaries the rebuild
-# uses are resolved via $PATH prepends in scripts/rebuild.sh, pointing
-# at the freshly-built debug artifacts each time.
+# Editing any of these triggers a full rebuild: the book and versioned
+# schema docs are regenerated into `site/`. Producers (`panschema`,
+# `mdbook-listings`, `mdbook-admonish`, `mdbook-panschema`) resolve via
+# $PATH, and every rebuild prints which binary answered — the consumer
+# story, and what CI does.
 #
 # With `live-server` (npm) installed, the browser auto-refreshes after
 # each rebuild. Otherwise falls back to `python3 -m http.server`, where
 # you refresh manually.
 #
+# NOT watched: the generated book assets (book/*.js, book/*.css from the
+# admonish/listings/schema-link installers) — rebuild.sh regenerates them,
+# so watching them would loop the watcher. If you hand-edit one to test,
+# nudge a rebuild with `touch book/book.toml`.
+#
 # Usage:
-#   ./scripts/dev.sh                 # first free port at or above 8000
-#   PORT=8080 ./scripts/dev.sh      # first free port at or above 8080
-#   SKIP_PRODUCER_BUILD=1 ./scripts/dev.sh
-#       Don't build or watch the producers; use the binaries already on
-#       PATH and only regenerate the site on schema/book changes. Use when
-#       you're iterating on a producer (e.g. panschema) in its own repo and
-#       don't want its slow `cargo build` (linking a ~35 MB debug binary) on
-#       every scimantic change. After rebuilding the producer yourself,
-#       trigger a site refresh by touching a watched file
-#       (e.g. `touch schema/scimantic.yaml`).
+#   ./scripts/dev.sh                 # PORT=8000 (default)
+#   PORT=8080 ./scripts/dev.sh
+#
+# Two seams for wrappers (both optional, both plain environment):
+#
+#   DEV_WATCH_EXTRA   Space-separated extra paths to watch. Anything a
+#                     wrapper wants the loop to rebuild on — e.g. a
+#                     producer's source tree — goes here. Paths are
+#                     watched as given; never hand this a directory
+#                     containing build output (a `target/`), which would
+#                     loop the watcher.
+#   REBUILD_CMD       What to run on each change (default:
+#                     scripts/rebuild.sh). A wrapper that resolves
+#                     producer binaries can point this back through
+#                     itself so every cycle re-resolves.
 #
 # Stop with Ctrl+C.
 #
-# Requires (in this repo):
-#   - mdbook, mdbook-listings, mdbook-admonish, panschema on PATH —
-#     ideally as aliases pointing at producer target/debug binaries
-#     (see README "Dogfooding the tooling").
+# Requires:
+#   - mdbook plus the producers on PATH: mdbook-listings, mdbook-admonish
+#     (the fork), panschema, mdbook-panschema — see README "Authoring".
 #   - watchexec (general-purpose file watcher; cargo-watch is the wrong
-#     tool here because scimantic-schema is not a Cargo project):
+#     tool here because this is not a Cargo project):
 #       cargo install watchexec-cli
-#
-# Requires (in adjacent producer repos under ~/src/github-padamson/):
-#   - panschema/, mdbook-admonish/ cloned with working trees. Any
-#     missing producer is skipped with a warning. (mdbook-listings is a
-#     released tool since v0.1.1 — installed from crates.io, not built
-#     as a producer.)
-#
-# Optional:
-#   - live-server (npm) for in-browser auto-reload:
-#       npm install -g live-server
 
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -54,10 +54,10 @@ cd "$(git rev-parse --show-toplevel)"
 # --- Stop any prior dev loop for THIS repo ---
 
 # A previous run that wasn't fully torn down leaves a stale watcher racing
-# our rebuilds and a stale server serving the OLD site/ — the "callouts seem
-# missing" foot-gun. The PID file scopes cleanup to this repo: a pkill by
-# command line would also hit other schema books, whose watchexec/rebuild.sh
-# invocations are identical.
+# our rebuilds and a stale server serving the OLD site/ (the "callouts seem
+# missing" foot-gun, now invisible). The PID file scopes cleanup to this
+# repo: a pkill by command line would also kill other books' identical
+# watchexec/rebuild.sh loops running at the same time.
 PID_FILE=".dev.pid"
 if [ -f "$PID_FILE" ]; then
   old_pid="$(cat "$PID_FILE" 2>/dev/null || true)"
@@ -65,7 +65,7 @@ if [ -f "$PID_FILE" ]; then
     echo "Stopping previous dev loop (PID $old_pid)"
     pkill -TERM -P "$old_pid" 2>/dev/null || true
     kill -TERM "$old_pid" 2>/dev/null || true
-    # Give it a moment to release its port before we scan for a free one.
+    # Give it a moment to release its port before we scan.
     for _ in 1 2 3 4 5 6 7 8 9 10; do
       kill -0 "$old_pid" 2>/dev/null || break
       sleep 0.2
@@ -95,15 +95,12 @@ free_port() {
 PORT="$(free_port "${PORT:-8000}")"
 export PORT
 
-# When set, skip building/watching the producers (panschema,
-# mdbook-admonish); use the binaries on PATH and only regenerate the site.
-SKIP_PRODUCER_BUILD="${SKIP_PRODUCER_BUILD:-}"
-export SKIP_PRODUCER_BUILD
+REBUILD_CMD="${REBUILD_CMD:-scripts/rebuild.sh}"
 
 # --- Tool availability ---
 
 missing=()
-for cmd in mdbook mdbook-listings panschema watchexec; do
+for cmd in mdbook watchexec panschema mdbook-panschema mdbook-listings mdbook-admonish; do
   command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
 done
 if [ "${#missing[@]}" -gt 0 ]; then
@@ -111,8 +108,8 @@ if [ "${#missing[@]}" -gt 0 ]; then
   for c in "${missing[@]}"; do echo "  - $c"; done
   echo ""
   echo "Setup:"
-  echo "  - mdbook / mdbook-listings / mdbook-admonish / panschema:"
-  echo "      see README 'Dogfooding the tooling' for the alias pattern"
+  echo "  - mdbook-listings / mdbook-admonish / panschema / mdbook-panschema:"
+  echo "      see README 'Authoring'"
   echo "  - watchexec: cargo install watchexec-cli"
   exit 1
 fi
@@ -133,46 +130,27 @@ watch_args=(
   --watch panschema-publish.toml
 )
 
-# Producer source paths. For each producer repo present locally, watch:
-#   - top-level Cargo.toml
-#   - top-level src/ if present (single-crate repos: mdbook-admonish)
-#   - any workspace sub-crate's Cargo.toml + src/ (panschema's workspace
-#     has panschema/, panschema-viz/)
-# Crucially do NOT watch the whole repo — target/ would create a rebuild loop.
-producer_dirs=()
-for producer in panschema mdbook-admonish; do
-  # SKIP_PRODUCER_BUILD: don't watch producer source — you're driving the
-  # producer's build in its own repo, so leave it out of this loop.
-  [ -n "${SKIP_PRODUCER_BUILD:-}" ] && break
-  repo="$HOME/src/github-padamson/$producer"
-  [ -d "$repo" ] || continue
-
-  [ -f "$repo/Cargo.toml" ] && watch_args+=( --watch "$repo/Cargo.toml" )
-  [ -d "$repo/src" ] && watch_args+=( --watch "$repo/src" )
-
-  # Workspace sub-crates
-  for sub_toml in "$repo"/*/Cargo.toml; do
-    [ -f "$sub_toml" ] || continue
-    [ "$sub_toml" = "$repo/Cargo.toml" ] && continue
-    sub_dir="$(dirname "$sub_toml")"
-    watch_args+=( --watch "$sub_toml" )
-    [ -d "$sub_dir/src" ] && watch_args+=( --watch "$sub_dir/src" )
-  done
-
-  producer_dirs+=("$producer")
+# Wrapper-supplied extras (word-split on purpose; paths are one token each).
+extra_paths=()
+for p in ${DEV_WATCH_EXTRA:-}; do
+  [ -e "$p" ] || continue
+  watch_args+=( --watch "$p" )
+  extra_paths+=("$p")
 done
 
 # --- Initial build ---
 
-scripts/rebuild.sh
+# The sole build on startup: watchexec runs with --postpone (below), so it
+# waits for the first change instead of also building on launch. Without it
+# the site builds twice and --clear wipes the "Starting server" messages.
+sh -c "$REBUILD_CMD"
 
 # --- HTTP server ---
 
 # Launch the server directly, NOT in a `( cd site && … ) &` subshell: with a
 # subshell, $! is the subshell's PID, not the server's, so cleanup would kill
-# the wrapper and orphan the real server — manufacturing exactly the stale
-# squatter the PID-file cleanup above exists to catch. Pass the directory as
-# an argument instead, so SERVER_PID is the process we actually need to kill.
+# the wrapper and orphan the real server. Pass the directory as an argument
+# instead, so SERVER_PID is the process we actually need to kill.
 if command -v live-server >/dev/null 2>&1; then
   echo ""
   echo "Starting live-server on http://localhost:$PORT/ (browser auto-reload)"
@@ -200,18 +178,23 @@ trap cleanup EXIT
 echo ""
 echo "Watching for changes in:"
 echo "  schema/, data/, book/src/, book/*.toml, panschema-publish.toml"
-for p in "${producer_dirs[@]}"; do
-  echo "  $p source (producer dogfood)"
+# `${arr[@]+"${arr[@]}"}` not `"${arr[@]}"`: under `set -u`, bash < 4.4 —
+# including the /bin/bash 3.2 that ships with macOS — errors "unbound
+# variable" on an empty array, and this array IS empty in the default case.
+for p in ${extra_paths[@]+"${extra_paths[@]}"}; do
+  echo "  $p (DEV_WATCH_EXTRA)"
 done
-[ -n "${SKIP_PRODUCER_BUILD:-}" ] && echo "  (producers skipped — SKIP_PRODUCER_BUILD set; using binaries from PATH)"
 echo ""
 echo "Edit any of those to trigger a rebuild. Ctrl+C to stop."
 echo ""
 
+# --shell=none keeps $REBUILD_CMD one argument; otherwise watchexec
+# rejoins the words and a wrapper's arguments are lost.
 watchexec \
   --debounce 500ms \
   --no-vcs-ignore \
-  --clear \
   --postpone \
+  --clear \
+  --shell=none \
   "${watch_args[@]}" \
-  -- scripts/rebuild.sh
+  -- sh -c "$REBUILD_CMD"

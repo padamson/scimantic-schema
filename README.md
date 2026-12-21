@@ -21,8 +21,10 @@ scripts/
   dev.sh                  # local hot-reload preview (book + versioned schema docs)
   rebuild.sh              # one-shot rebuild (mirrors CI)
 panschema-publish.toml    # panschema's release + publish manifest
-.github/workflows/
-  docs.yml                # builds book + versioned schema docs; deploys to Pages
+.github/
+  dependabot.yml          # weekly, grouped action bumps (one PR, merged by hand)
+  workflows/
+    docs.yml              # builds book + versioned schema docs; deploys to Pages
 ```
 
 ## Versioning
@@ -64,21 +66,19 @@ The combined book + versioned schema docs run locally via:
 
 This builds the book at `/` and panschema-published versioned schema
 docs at `/schema/{v0.1.0,v0.2.0,main,current}/`, serves the combined
-site over HTTP, and rebuilds on any save in `schema/`, `book/`, or
-(if you have the producer repos cloned locally — see "Dogfooding the
-tooling" below) `panschema/`, `mdbook-listings/`, `mdbook-admonish/`
-sources.
+site over HTTP, and rebuilds on any save in `schema/`, `data/`, or
+`book/`.
 
 ### Install once
 
 ```bash
-# Schema + book tooling
-cargo install wasm-pack --locked   # build prerequisite for panschema
+# Schema + book tooling (pinned to match CI)
+cargo install wasm-pack --version 0.15.1 --locked   # build prerequisite for panschema
 cargo install --git https://github.com/padamson/panschema panschema --locked
-cargo install --git https://github.com/padamson/mdbook-listings --locked
+cargo install mdbook-listings --version 0.4.0 --locked
 cargo install --git https://github.com/padamson/mdbook-admonish \
   --branch feat/mdbook-0.5-compat --locked
-cargo install mdbook --locked
+cargo install mdbook --version 0.5.4 --locked
 cargo install watchexec-cli --locked   # required by scripts/dev.sh
 
 # Optional: in-browser auto-reload (otherwise refresh manually after each rebuild)
@@ -92,50 +92,66 @@ panschema can also emit `ttl`, `jsonld`, `rdfxml`, `ntriples` via
 
 ## Dogfooding the tooling
 
-This repo is [panschema](https://github.com/padamson/panschema)'s flagship
-dogfood case, and also exercises `mdbook-listings` and the `mdbook-admonish`
-fork. When you iterate on a producer's source, `scripts/dev.sh` can rebuild
-it and regenerate the site from the fresh binary, so producer changes show
-up live.
+This repo exercises [panschema](https://github.com/padamson/panschema),
+`mdbook-listings`, and the `mdbook-admonish` fork. The scripts call each
+producer by name and resolve it through `$PATH`, the same contract CI
+uses, and every rebuild prints the binary that answered and its version,
+which is what exposes a stale install. They never build a producer: you
+build it in its own checkout.
 
-### The alias pattern
+### Using local debug builds
 
-`scripts/rebuild.sh` invokes producers by name (`panschema`,
-`mdbook-listings`, `mdbook-admonish`). To make both the scripts and your
-interactive shell use your **local debug builds** instead of the
-`cargo install`-ed releases, clone the producers under
-`~/src/github-padamson/` and alias each to its `target/debug` binary:
+To have the scripts, `mdbook`'s preprocessors, the pre-commit hooks, and
+your shell all run your local debug builds, put each producer's
+`target/debug` on `PATH`. An alias is not enough. It reaches only the
+commands you type, while `mdbook build` spawns `mdbook-listings` and
+`mdbook-admonish` itself and reads `PATH`.
 
 ```zsh
 # ~/.zshrc
-alias panschema="$HOME/src/github-padamson/panschema/target/debug/panschema"
-alias mdbook-listings="$HOME/src/github-padamson/mdbook-listings/target/debug/mdbook-listings"
-alias mdbook-admonish="$HOME/src/github-padamson/mdbook-admonish/target/debug/mdbook-admonish"
+export PRODUCER_ROOT="/path/to/producers"   # wherever you cloned them
+for p in panschema mdbook-listings mdbook-admonish; do
+  d="$PRODUCER_ROOT/$p/target/debug"
+  [[ -d $d ]] || continue
+  (( ${path[(Ie)$d]} )) && continue   # already on PATH
+  i=${path[(ie)$HOME/.cargo/bin]}     # one past the end if absent
+  path[i,i-1]=("$d")                  # insert just ahead of ~/.cargo/bin
+done
 ```
 
-Aliases load only in interactive shells; `rebuild.sh` re-derives the same
-paths via `$PATH` prepends so non-interactive runs match.
+The directories go just ahead of `~/.cargo/bin` rather than at the front,
+because a producer workspace builds other binaries into the same directory
+and one with a common name would shadow a system command. So the loop has
+to come after whatever puts `~/.cargo/bin` on `PATH` (a
+`. "$HOME/.cargo/env"` line, say); run before it, the directories land at
+the end of `PATH`. panschema's `target/debug` holds `mdbook-panschema`
+too. If a `cargo install`ed copy of a producer is still in
+`~/.cargo/bin`, a missing debug build silently falls through to it;
+uninstall it to make that fail loudly instead. To check what a script will
+see, ask a non-interactive shell:
 
-### Three modes
+```bash
+bash -c 'for t in panschema mdbook-panschema mdbook-listings mdbook-admonish; do command -v $t; $t --version; done'
+```
 
-- **Authoring only** — not touching the producers, just writing the schema
-  and book against the released binaries. `./scripts/dev.sh`; producers you
-  haven't cloned are skipped.
-- **Light producer dogfooding** — an occasional producer tweak where you
-  want edit-producer → site auto-rebuilds. `./scripts/dev.sh` (the default:
-  it watches and `cargo build`s the producers). Fine when their builds are
-  fast or infrequent.
-- **Heavy producer development** — you're building out a producer (e.g.
-  panschema features) and its per-change `cargo build` (linking panschema's
-  ~35 MB debug binary) is too slow on every edit:
+CI installs `panschema` and the `mdbook-admonish` fork from their branch
+tips, and pins `mdbook-listings` to its crates.io release in
+[`.github/workflows/docs.yml`](.github/workflows/docs.yml).
 
-  ```bash
-  SKIP_PRODUCER_BUILD=1 ./scripts/dev.sh
-  ```
+### Seams for external tooling
 
-  dev.sh stops watching and building producers; you drive the producer's
-  build in its own repo, then `touch schema/scimantic.yaml` to regenerate
-  the site with the new binary.
+`scripts/dev.sh` honors two optional environment variables, so a wrapper
+that manages producer binaries can drive the loop without the repo
+knowing about it:
+
+- **`DEV_WATCH_EXTRA`** — space-separated extra paths to watch; edits
+  there trigger a rebuild like any watched source. Never hand it a
+  directory containing build output (a `target/`), which would loop the
+  watcher.
+- **`REBUILD_CMD`** — what to run on each change (default
+  `scripts/rebuild.sh`). A wrapper that resolves producer binaries can
+  point this back through itself so every cycle re-resolves — that is
+  how edit-producer → site-rebuilds loops are wired.
 
 > **panschema wasm note:** editing `panschema-viz/src` (the graph viz) does
 > not rebuild the embedded wasm via `cargo build` — `build.rs` only runs

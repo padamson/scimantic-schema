@@ -98,11 +98,16 @@ site (schema HTML + the book) is built and deployed by
 `.github/workflows/docs.yml` via the panschema toolchain on push to
 `main` and on `v*` tags.
 
-`docs.yml` installs `mdbook` and `wasm-pack` through
-`taiki-e/install-action` (`tool: mdbook@0.5,wasm-pack`, holding `mdbook`
-on the 0.5 line for the `mdbook-admonish` fork's `feat/mdbook-0.5-compat`),
-so the action's pinned SHA is their pin. Before moving that SHA, check
-whether either tool's manifest changed:
+`docs.yml` also runs on a pull request into `main`, running the same steps
+as a push without deploying. `.github/dependabot.yml` proposes action
+bumps once a week, grouped into one PR, which you merge by hand once it
+is green. That PR also moves `mdbook` and `wasm-pack`: `docs.yml`
+installs both through `taiki-e/install-action` (`tool:
+mdbook@0.5,wasm-pack`, holding `mdbook` on the 0.5 line for the
+`mdbook-admonish` fork's `feat/mdbook-0.5-compat`), so the action's
+pinned SHA is their pin. Because Dependabot can truncate long grouped
+release-note bodies, check whether either tool's manifest changed before
+merging:
 
 ```bash
 gh api repos/taiki-e/install-action/compare/<old-sha>...<new-sha> \

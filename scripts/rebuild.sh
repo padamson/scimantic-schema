@@ -1,63 +1,35 @@
 #!/usr/bin/env bash
 # scripts/rebuild.sh
 #
-# Rebuild the dogfood-loop site: refresh producer debug binaries
-# (panschema, mdbook-admonish) via `cargo build`, then
-# rebuild the combined site (book + versioned schema docs) into `site/`.
+# Rebuild the combined site (book + versioned schema docs) into `site/`.
 #
 # Mirrors what `.github/workflows/docs.yml` does in CI (minus the deploy
-# step), but with producer-source changes flowing in via the local debug
-# binaries the user's shell aliases point at (see README "Dogfooding the
-# tooling"). Called by `scripts/dev.sh` for the initial build
-# and re-invoked on every file change via `cargo-watch`.
+# step). Producers (`panschema`, `mdbook-panschema`, `mdbook-listings`,
+# `mdbook-admonish`) are invoked by name and resolve via $PATH — the
+# consumer story, and what CI does. A wrapper that wants this script to
+# use different binaries prepends to PATH before invoking it.
 #
-# Set SKIP_PRODUCER_BUILD=1 to skip the producer `cargo build` step and
-# regenerate the site from the producer binaries already on PATH — useful
-# while iterating on a producer (e.g. panschema) in its own repo, so its
-# slow build doesn't run on every scimantic change.
+# Called by `scripts/dev.sh` for the initial build and re-invoked on
+# every file change.
 
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 ts() { date '+%H:%M:%S'; }
 
-# Shell aliases (e.g. `alias panschema=.../target/debug/panschema` in
-# ~/.zshrc) only load in *interactive* shells — non-interactive scripts
-# like this one resolve `panschema`, `mdbook-listings`, `mdbook-admonish`
-# via $PATH, which would hit the cargo-installed releases in
-# ~/.cargo/bin/ instead of the dogfood-fresh debug binaries.
-#
-# Prepend each producer's target/debug to PATH so script invocations of
-# the producer use the same binaries the user's interactive shell does.
-for producer in panschema mdbook-admonish; do
-  debug_dir="$HOME/src/github-padamson/$producer/target/debug"
-  if [ -x "$debug_dir/$producer" ]; then
-    export PATH="$debug_dir:$PATH"
-  fi
-done
-
+# Every producer resolves through $PATH, here and in everything mdbook
+# spawns (a shell alias never reaches either). The report names the binary
+# that answered and its version, which is what catches a stale install.
+hash -r 2>/dev/null || true
 echo ""
-if [ -n "${SKIP_PRODUCER_BUILD:-}" ]; then
-  echo "==> [$(ts)] Skip producer rebuild (SKIP_PRODUCER_BUILD set) — using binaries on PATH."
-else
-  echo "==> [$(ts)] Refresh producer debug binaries (no-op if no change):"
-
-  # Each producer: if the repo exists locally, `cargo build` it. Incremental
-  # build is a few hundred ms when nothing changed; updates target/debug/
-  # (the path the user's shell aliases resolve to) when source changed.
-  for producer in panschema mdbook-admonish; do
-    repo="$HOME/src/github-padamson/$producer"
-    if [ -d "$repo" ]; then
-      echo "  - $producer"
-      (cd "$repo" && cargo build 2>&1 | tail -3) || {
-        echo "    ❌ $producer build failed — bailing this rebuild cycle."
-        exit 1
-      }
-    else
-      echo "  - $producer: ⚠ not cloned at $repo — skipping"
-    fi
-  done
-fi
+echo "==> [$(ts)] Producers in use (via PATH):"
+for producer in panschema mdbook-panschema mdbook-listings mdbook-admonish; do
+  bin="$(command -v "$producer")" || { printf '  %-18s (not found)\n' "$producer"; continue; }
+  # `|| true`: a version flag that fails would otherwise end the script
+  # under `set -e`.
+  ver="$("$bin" --version 2>/dev/null | head -1 || true)"
+  printf '  %-18s %s at %s\n' "$producer" "${ver:-(no version)}" "$bin"
+done
 
 echo ""
 echo "==> [$(ts)] Rebuild the combined site:"
@@ -65,15 +37,17 @@ echo "==> [$(ts)] Rebuild the combined site:"
 # 1. Book — outputs to book/build/
 (
   cd book
+  # Admonish CSS is gitignored (a produced asset); generate it once if
+  # missing so a fresh-clone dev loop is green — guarded because its
+  # installer can rewrite book.toml (watched by dev.sh) and would risk a
+  # rebuild loop. The schema-link and listings installs run every cycle
+  # instead: both are idempotent on book.toml (no loop), and both bake
+  # config into generated assets — a guarded schema-link install left a
+  # book_link edit pointing at a stale path until the assets were
+  # deleted by hand.
+  [ -f mdbook-admonish.css ] || mdbook-admonish install . >/dev/null 2>&1
+  mdbook-panschema install >/dev/null 2>&1
   mdbook-listings install >/dev/null 2>&1
-  # Guarded (missing-file check), not unconditional: the admonish and
-  # panschema-link installers rewrite book.toml, which the watcher
-  # watches — running them every cycle would loop the watch. The assets
-  # are gitignored (generated); this regenerates them when absent, e.g.
-  # on a fresh clone. Standalone path: scripts/install-assets.sh.
-  { [ -f mdbook-admonish.css ] && [ -f schema-link.css ] \
-      && [ -f schema-link.js ]; } || \
-    ../scripts/install-assets.sh >/dev/null 2>&1
   mdbook build
 )
 
