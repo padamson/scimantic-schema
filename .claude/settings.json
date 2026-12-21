@@ -9,5 +9,11 @@
   },
   "enabledPlugins": {
     "mdbook-listings@mdbook-listings": true
+  },
+  "sandbox": {
+    "excludedCommands": [
+      "git *",
+      "gh *"
+    ]
   }
 }

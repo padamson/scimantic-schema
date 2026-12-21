@@ -52,7 +52,8 @@ conventions on top of the plugin:
   `scimantic-yaml-v<N>`. Each chapter that advances the schema bumps
   the tag so earlier chapters keep pointing at the snapshot they
   froze:
-  `cd book && mdbook-listings freeze ../schema/scimantic.yaml --tag scimantic-yaml-v2 --force`
+  `cd book && mdbook-listings freeze ../schema/scimantic.yaml --tag scimantic-yaml-v2 --force --update-refs`
+  (inspect any line range `freeze` flags with `check the range`).
 - **Callouts on files we author here** (e.g. `schema/scimantic.yaml`)
   go *inline* as `# CALLOUT:` markers — never sidecar TOML, which is
   reserved for generated/third-party/no-comment-syntax listings.
@@ -73,8 +74,8 @@ will rebuild from the *old* frozen bytes, so callout/listing changes
 won't appear until you re-freeze. The loop:
 
 1. Edit `schema/scimantic.yaml` (markers and all).
-2. `cd book && mdbook-listings freeze ../schema/scimantic.yaml --tag <tag> --force`
-   (writing `book/src/listings/<tag>.yaml` — itself watched — triggers the rebuild).
+2. `cd book && mdbook-listings freeze ../schema/scimantic.yaml --tag <tag> --force --update-refs`
+   (writing `book/src/listings/<tag>.yaml` — itself watched — triggers the rebuild; inspect any range flagged `check the range`).
 3. Hard-refresh the browser (Cmd+Shift+R) to bust cached CSS/JS/HTML.
 
 If callouts seem missing, suspect a **stale `site/`** first: confirm
@@ -96,6 +97,21 @@ Preprocessors must be on `PATH`: `mdbook-listings`, and the
 site (schema HTML + the book) is built and deployed by
 `.github/workflows/docs.yml` via the panschema toolchain on push to
 `main` and on `v*` tags.
+
+`docs.yml` installs `mdbook` and `wasm-pack` through
+`taiki-e/install-action` (`tool: mdbook@0.5,wasm-pack`, holding `mdbook`
+on the 0.5 line for the `mdbook-admonish` fork's `feat/mdbook-0.5-compat`),
+so the action's pinned SHA is their pin. Before moving that SHA, check
+whether either tool's manifest changed:
+
+```bash
+gh api repos/taiki-e/install-action/compare/<old-sha>...<new-sha> \
+  --jq '[.files[] | select(.filename == "manifests/mdbook.json" or .filename == "manifests/wasm-pack.json") | .filename]'
+```
+
+If either manifest moved, install the new version locally, rebuild, and
+compare against the published site before merging. `mdbook-listings` is
+pinned by `MDBOOK_LISTINGS_VERSION` in `docs.yml`.
 
 ## Conventions
 
