@@ -25,6 +25,13 @@ list-of-listings = true
 # TOC with this theme (ontology-authoring-template dogfood finding,
 # filed to mdbook-listings 2026-07-27).
 list-of-listings-sidebar = "nested"
+# Column budget for listings as rendered (CALLOUT marker lines excluded,
+# width in display columns). `freeze` refuses a source line over it and
+# `verify` fails a frozen listing over it.
+max-line-width = 72
+# Show each listing's source path and frozen tag under its caption, so
+# captions don't need to name the file.
+show-listing-provenance = true
 
 [output]
 

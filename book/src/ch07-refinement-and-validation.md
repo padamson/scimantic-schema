@@ -8,8 +8,9 @@
      the graphRAG section. Scaffolding for unwritten sections is in
      the comment blocks below.
      NOTE: the >- unfold (soft-wrap tier 2) is deliberately NOT done —
-     the folds also satisfy the repo's 72-col schema line-width hook,
-     so they are policy now, not a badge-bug workaround. Decided
+     the folds also satisfy the 72-column listing budget
+     (`max-line-width` in book.toml), so they are policy now, not a
+     badge-bug workaround. Decided
      2026-07-31; book/soft-wrap.css comment corrected to match. -->
 
 # Refinement and Validation

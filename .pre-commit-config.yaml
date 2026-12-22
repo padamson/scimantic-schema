@@ -8,7 +8,7 @@
 # PATH, matching the dogfood setup (see README "Dogfooding the tooling"), so
 # no remote hook repos are pulled. Required on PATH:
 #   - mdbook-listings (crates.io release)
-#   - awk + git (for the line-width gate; both standard)
+#   - panschema
 repos:
   - repo: local
     hooks:
@@ -21,17 +21,9 @@ repos:
         entry: mdbook-listings verify --book-root book
         language: system
         pass_filenames: false
-        files: ^(schema/scimantic\.yaml|book/(src/.*\.md|listings/.*|listings\.toml))$
-
-      - id: schema-line-width
-        name: schema content line width (<=72, excl. CALLOUT markers)
-        # Enforces the .yamllint column budget so the frozen listings don't
-        # horizontal-scroll. Comment-aware (skips CALLOUT marker lines),
-        # which yamllint --strict can't do without false-failing on them.
-        entry: scripts/check-line-width.sh
-        language: system
-        pass_filenames: false
-        files: ^schema/scimantic\.yaml$
+        # book.toml is in the list because it sets the column budget
+        # (`max-line-width`) that verify checks each frozen listing against.
+        files: ^(schema/scimantic\.yaml|book/(book\.toml|listings\.toml|src/.*\.md|src/listings/.*))$
 
       - id: panschema-verify
         name: panschema verify (curated instance data conforms)
