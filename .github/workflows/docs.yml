@@ -67,7 +67,7 @@ jobs:
       - name: Install mdbook and wasm-pack (install-action)
         # The action resolves each tool from a manifest fixed at its pinned
         # SHA, so the SHA is the pin (check the action's manifest compare
-        # diff before moving it; see CLAUDE.md). mdbook is held on 0.5
+        # diff before moving it; see AGENTS.md). mdbook is held on 0.5
         # because the mdbook-admonish fork targets feat/mdbook-0.5-compat,
         # so a future 0.6 manifest requires a deliberate edit. `fallback:
         # none` fails the step on a tool the manifest lacks rather than

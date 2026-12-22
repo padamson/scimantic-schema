@@ -183,7 +183,7 @@ CARRIED-IN DEFERRALS → Step 7 (instances + validation).
 
 Every "deferred to Step 7 / Chapter 7 / validation" an earlier
 chapter wrote lands here as a checkbox. Convention: see
-CLAUDE.md › Conventions.
+AGENTS.md › Conventions.
 
 [ ] CQ litmus — re-run the whole competency-question set (original
     and surfaced) against instance data as the validation test of
